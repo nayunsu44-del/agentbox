@@ -40,6 +40,36 @@ def test_policy_only_applies_to_exec():
     assert POLICY.decide("read_file", {"path": "/workspace/rm"}).action == "allow"
 
 
+@pytest.mark.parametrize("selector", ["commands", "only_commands"])
+@pytest.mark.parametrize("value", [[], "ls", None, [True], [" "]])
+def test_policy_rejects_invalid_command_selectors(selector, value):
+    with pytest.raises(ValueError, match=selector):
+        Policy({"default": "deny", "rules": [
+            {"id": "read-only", "tool": "exec", "match": {selector: value}, "action": "allow"},
+        ]})
+
+
+def test_policy_rejects_non_mapping_match():
+    with pytest.raises(ValueError, match="match"):
+        Policy({"rules": [{"id": "invalid", "match": [], "action": "allow"}]})
+
+
+@pytest.mark.parametrize("payload", [b"\xff", r'{"note": "\ud800"}', "not JSON"],
+                         ids=["invalid-utf8", "unpaired-surrogate", "invalid-json"])
+def test_verify_reports_unreadable_payload(tmp_path, payload):
+    log = AuditLog(tmp_path / "audit.db")
+    log.append(actor="system", event="first")
+    row_id = log.append(actor="system", event="second")
+    try:
+        log.conn.execute("DROP TRIGGER audit_no_update")
+        log.conn.execute("UPDATE audit SET payload = ? WHERE id = ?", (payload, row_id))
+        result = log.verify()
+        assert not result.ok and result.checked == 1 and result.broken_at == row_id
+        assert "payload" in result.reason
+    finally:
+        log.conn.close()
+
+
 def test_command_names_basename():
     assert "rm" in command_names("/usr/bin/rm -f x")
 

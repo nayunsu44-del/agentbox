@@ -245,6 +245,16 @@ class Policy:
                 raise ValueError(f"규칙 {r.get('id')}: 알 수 없는 action {r.get('action')}")
             if not r.get("id"):
                 raise ValueError("규칙에 id가 없음")
+            match = r.get("match")
+            if match is not None and not isinstance(match, dict):
+                raise ValueError(f"규칙 {r['id']}: match는 매핑이어야 함")
+            for key in ("commands", "only_commands"):
+                if match is None or key not in match:
+                    continue
+                names = match[key]
+                if (not isinstance(names, list) or not names
+                        or any(not isinstance(name, str) or not name.strip() for name in names)):
+                    raise ValueError(f"규칙 {r['id']}: {key}는 비어 있지 않은 명령 이름 목록이어야 함")
             self.rules.append(r)
 
     @classmethod
@@ -272,8 +282,8 @@ class Policy:
                 if hit is None:
                     continue
                 return Decision(r["action"], r["id"], r.get("reason"), [hit])
-            wanted = [str(c) for c in match.get("commands", [])]
-            only = [str(c) for c in match.get("only_commands", [])]
+            wanted = match.get("commands", [])
+            only = match.get("only_commands", [])
             if only:
                 # 모든 프로그램이 목록 안에 있는 단순 명령일 때만 맞는다 (읽기 전용 허용 목록)
                 if tool != "exec":
