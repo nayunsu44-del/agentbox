@@ -67,21 +67,30 @@ def _plan(conn: sqlite3.Connection, cutoff: str) -> tuple[list[tuple], list[dict
 def _write_archive(path: Path, cutoff: str, rows: list[tuple], approvals: list[dict[str, Any]]) -> str:
     """아카이브를 새 파일로 쓰고 디스크에 내린 뒤 sha256을 돌려준다. 이미 있으면 덮어쓰지 않는다."""
     names = AUDIT_COLUMNS.split(", ")
-    with open(path, "xb") as raw:
-        with gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as gz:
-            def put(d: dict[str, Any]) -> None:
-                gz.write(json.dumps(d, ensure_ascii=False, sort_keys=True).encode("utf-8") + b"\n")
-            put({"kind": "header", "format": ARCHIVE_FORMAT, "before": cutoff,
-                 "created": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-                 "audit_rows": len(rows), "approval_rows": len(approvals),
-                 "first_id": rows[0][0] if rows else None, "last_id": rows[-1][0] if rows else None})
-            for r in rows:
-                put({"kind": "audit", **dict(zip(names, r))})
-            for a in approvals:
-                put({"kind": "approval", **a})
-        raw.flush()
-        os.fsync(raw.fileno())
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    try:
+        raw = open(path, "x+b")
+    except FileExistsError as e:
+        raise FileExistsError(f"아카이브 파일이 이미 있음: {path}") from e
+    try:
+        with raw:
+            with gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as gz:
+                def put(d: dict[str, Any]) -> None:
+                    gz.write(json.dumps(d, ensure_ascii=False, sort_keys=True).encode("utf-8") + b"\n")
+                put({"kind": "header", "format": ARCHIVE_FORMAT, "before": cutoff,
+                     "created": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                     "audit_rows": len(rows), "approval_rows": len(approvals),
+                     "first_id": rows[0][0] if rows else None, "last_id": rows[-1][0] if rows else None})
+                for r in rows:
+                    put({"kind": "audit", **dict(zip(names, r))})
+                for a in approvals:
+                    put({"kind": "approval", **a})
+            raw.flush()
+            os.fsync(raw.fileno())
+            raw.seek(0)
+            return hashlib.file_digest(raw, "sha256").hexdigest()
+    except BaseException:
+        path.unlink(missing_ok=True)   # 이 호출이 만든 미완성 파일만 지운다
+        raise
 
 
 def prune(db_path: Path | str, before: str, archive: Path | str, dry_run: bool = False) -> dict[str, Any]:
@@ -98,14 +107,8 @@ def prune(db_path: Path | str, before: str, archive: Path | str, dry_run: bool =
                    "archive": str(archive)}
         if dry_run or not (rows or approvals):
             return summary | {"pruned": False}
-        if archive.exists():
-            raise FileExistsError(f"아카이브 파일이 이미 있음: {archive}")
         # 감사 행은 바뀌지 않으니(추가 전용) 잠금 밖에서 내보낸다. 서버의 기록이 그동안 막히지 않게.
-        try:
-            sha = _write_archive(archive, cutoff, rows, approvals)
-        except BaseException:
-            archive.unlink(missing_ok=True)   # 쓰다 만 파일이 남으면 다시 실행할 때 FileExistsError가 난다
-            raise
+        sha = _write_archive(archive, cutoff, rows, approvals)
         try:
             conn.execute("BEGIN IMMEDIATE")
             try:
