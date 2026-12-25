@@ -198,7 +198,7 @@ def check_chain(rows, prev: str, expected_id: int) -> tuple[VerifyResult | None,
                           "payload": json.loads(r[6])}
                 if compute_hash(prev, record) != r[8]:
                     why = "내용이 기록 당시와 다름 (해시 불일치)"
-            except json.JSONDecodeError:
+            except (ValueError, TypeError, RecursionError):
                 why = "payload를 읽을 수 없음"
         if why:
             return VerifyResult(False, n, rid, why), prev, expected_id, n
@@ -348,10 +348,16 @@ class AuditLog:
             with self._lock:
                 if latest_anchor(self.conn) != anchor:
                     return None  # 검사 도중 retention.prune이 기준점을 바꿨다
-                rows = self.conn.execute(
-                    f"SELECT {AUDIT_COLUMNS} FROM audit WHERE id > ? ORDER BY id LIMIT ?",
-                    (cursor_id, self._VERIFY_BATCH),
-                ).fetchall()
+                if saw_any:
+                    rows = self.conn.execute(
+                        f"SELECT {AUDIT_COLUMNS} FROM audit WHERE id > ? ORDER BY id LIMIT ?",
+                        (cursor_id, self._VERIFY_BATCH),
+                    ).fetchall()
+                else:
+                    # 기준점 이하의 행도 실제 표에 남아 있으면 체인이 깨진 것이다.
+                    rows = self.conn.execute(
+                        f"SELECT {AUDIT_COLUMNS} FROM audit ORDER BY id LIMIT ?", (self._VERIFY_BATCH,),
+                    ).fetchall()
             if not rows:
                 break
             saw_any = True
@@ -388,7 +394,11 @@ class AuditLog:
             return VerifyResult(False, 0, None, f"정리 기록은 {len(anchors)}번인데 아카이브는 {len(paths)}개")
         prev, expected, total = GENESIS, 1, 0
         for path, (last_id, last_hash, sha) in zip(paths, anchors):
-            if hashlib.sha256(Path(path).read_bytes()).hexdigest() != sha:
+            try:
+                digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+            except OSError:
+                return VerifyResult(False, total, None, f"아카이브를 읽을 수 없음: {path}")
+            if digest != sha:
                 return VerifyResult(False, total, None, f"아카이브가 정리 기록과 다름 (sha256): {path}")
             _, arows, _ = read_archive(path)
             broken, prev, expected, n = check_chain(arows, prev, expected)

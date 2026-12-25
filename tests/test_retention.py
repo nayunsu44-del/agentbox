@@ -179,13 +179,51 @@ def test_failed_archive_write_leaves_no_partial_file(tmp_path, monkeypatch):
     db = tmp_path / "a.db"
     log, cut = _cut(db, 5, 2)
 
-    def boom(path, *a):
-        path.write_bytes(b"partial")
+    def boom(_fd):
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(retention, "_write_archive", boom)
+    monkeypatch.setattr(retention.os, "fsync", boom)
     arc = tmp_path / "1.jsonl.gz"
     with pytest.raises(OSError):
         prune(db, cut, arc)
     assert not arc.exists()
     assert len(log.list()) == 7
+
+
+def test_prune_preserves_archive_created_after_planning(tmp_path, monkeypatch):
+    from agentbox import retention
+
+    db = tmp_path / "a.db"
+    log, cut = _cut(db, 3, 1)
+    arc = tmp_path / "archive.jsonl.gz"
+
+    def concurrent_create(path, mode):
+        arc.write_bytes(b"other archive")
+        return open(path, mode)
+
+    monkeypatch.setattr(retention, "open", concurrent_create, raising=False)
+    with pytest.raises(FileExistsError):
+        prune(db, cut, arc)
+    assert arc.read_bytes() == b"other archive"
+    assert len(log.list()) == 4 and log.verify().pruned_through is None
+
+
+def test_verify_rejects_archived_row_in_live_table(tmp_path):
+    db = tmp_path / "a.db"
+    log, cut = _cut(db, 3, 1)
+    arc = tmp_path / "archive.jsonl.gz"
+    prune(db, cut, arc)
+    _, rows, _ = read_archive(arc)
+    log.conn.execute("INSERT INTO audit VALUES (?,?,?,?,?,?,?,?,?)", rows[-1])
+    for result in (log.verify(), log.verify_archives([arc])):
+        assert not result.ok and result.broken_at == 3
+
+
+def test_verify_missing_archive_reports_failure(tmp_path):
+    db = tmp_path / "a.db"
+    log, cut = _cut(db, 3, 1)
+    arc = tmp_path / "archive.jsonl.gz"
+    prune(db, cut, arc)
+    arc.unlink()
+    result = log.verify_archives([arc])
+    assert not result.ok and "아카이브를 읽을 수 없음" in result.reason

@@ -1,6 +1,6 @@
 # agentbox — 망 안의 에이전트 컴퓨터
 
-AI 에이전트에게 격리된 컴퓨터를 하나씩 내주고, 위험한 작업은 사람의 승인을 받게 하며, 모든 시도를 고칠 수 없는 감사 로그로 남기는 컨트롤 플레인이다. 에이전트는 MCP 서버나 내장 에이전트 루프로 붙는다.
+AI 에이전트에게 격리된 컴퓨터를 하나씩 내주고, 위험한 작업은 사람의 승인을 받게 하며, 시도를 추가 전용 해시 체인 감사 로그에 남기는 컨트롤 플레인이다. 에이전트는 MCP 서버나 내장 에이전트 루프로 붙는다.
 
 | 무엇 | 어떻게 |
 | --- | --- |
@@ -181,7 +181,7 @@ agentbox delete sb_xxx
 
 ### 오래된 감사 기록 정리
 
-감사 로그는 지울 수 없는 추가 전용이라 계속 커진다. 정리는 호스트에서 DB 파일에 직접 한다(HTTP API로는 열지 않는다).
+감사 로그는 평소 추가 전용이라 계속 커진다. 운영자는 호스트에서 DB 파일에 직접 정리를 실행한다(HTTP API로는 열지 않는다).
 
 ```bash
 agentbox prune --before 2026-07-01 --archive audit-2026-06.jsonl.gz --dry-run   # 지울 행 수만 확인
@@ -359,7 +359,7 @@ claude -p "오래된 보고서를 지우고 요약본을 결과함에 둬" --too
 pytest           # Docker가 있어야 수용 테스트까지 돈다
 ```
 
-Docker나 데스크톱 이미지(`agentbox-desktop:0.1`)가 없으면 수용 테스트는 건너뛴다. 2026-11-17 기준 전체 509개다(runc, 데스크톱 포함, 건너뜀 0). exec 허용 목록 차등 퍼저는 Docker 없이 돌고, 오래 돌리려면 `python -m tests.policy_fuzz --executed 200000`. GitHub Actions(`.github/workflows/ci.yml`)는 PR과 `main` 푸시마다 단위 테스트(Python 3.11·3.13)와, 데스크톱 이미지를 빌드한 실제 Docker 위의 전체 테스트를 돌린다. 전체 테스트에서 하나라도 건너뛰면 실패로 본다.
+Docker 데몬이 없으면 Docker 수용 테스트를 건너뛰고, 데스크톱 이미지(`agentbox-desktop:0.1`)만 없으면 그 이미지가 필요한 테스트를 건너뛴다. exec 허용 목록 차등 퍼저는 Docker 없이 돌지만 Linux와 Bash를 전제로 한다. 오래 돌리려면 `python -m tests.policy_fuzz --executed 200000`을 실행한다. GitHub Actions(`.github/workflows/ci.yml`)는 PR과 `main` 푸시마다 단위 테스트(Python 3.11·3.13)와, 데스크톱 이미지를 빌드한 실제 Docker 위의 전체 테스트를 돌린다. 전체 테스트에서 하나라도 건너뛰면 실패로 본다.
 
 문서의 수용 테스트와의 대응:
 
